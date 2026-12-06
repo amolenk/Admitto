@@ -553,9 +553,19 @@ internal sealed class SendReconfirmationEmailsJob(
         var (candidates, sentReconfirmationLogs) = await LoadCandidatesAndLogsAsync(
             policy, writeStore, registrationsFacade, ct);
         var autoCancelCandidates = candidates
-            .Where(r => r.EffectiveMaxReconfirmationEmails.HasValue
-                && GetCurrentCycleLogs(sentReconfirmationLogs, r).Count
-                    >= r.EffectiveMaxReconfirmationEmails.Value)
+            .Where(registration =>
+            {
+                var currentLogs = GetCurrentCycleLogs(sentReconfirmationLogs, registration);
+                var lastSentAt = currentLogs.MaxBy(log => log.SentAt)?.SentAt;
+                // Closing ends the campaign; it must not shorten the attendee's
+                // final response period. Use the policy close, not the scheduler
+                // tick, so a delayed evaluation cannot expire protected attendees.
+                return registration.EffectiveMaxReconfirmationEmails.HasValue
+                    && currentLogs.Count >= registration.EffectiveMaxReconfirmationEmails.Value
+                    && lastSentAt.HasValue
+                    && lastSentAt.Value + TimeSpan.FromHours(policy.ReconfirmMinEmailIntervalHours!.Value)
+                        <= closesAt;
+            })
             .ToList();
         if (autoCancelCandidates.Count > 0)
         {

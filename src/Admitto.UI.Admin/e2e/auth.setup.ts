@@ -14,6 +14,9 @@ function escapeRegExp(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// Given a local user and a seeded demo team
+// When the user signs in through Keycloak
+// Then the team switcher appears and the authenticated browser state is saved
 setup("authenticate Alice through Keycloak", async ({ page }) => {
     const { username, password } = requireE2eCredentials();
     const baseUrl = requireE2eBaseUrl();
@@ -31,7 +34,7 @@ setup("authenticate Alice through Keycloak", async ({ page }) => {
     );
     await expect(
         page.getByRole("button", {
-            name: new RegExp(`(?:No teams found|${escapeRegExp(demoTeamName())})`),
+            name: new RegExp(`(?:^No teams found$|(?:^|\\s)${escapeRegExp(demoTeamName())}$)`),
         }),
     ).toBeVisible();
 

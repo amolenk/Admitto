@@ -114,10 +114,13 @@ describe("ReconfirmPolicyForm", () => {
         expect(screen.queryByRole("button", { name: "Remove policy" })).not.toBeInTheDocument();
     });
 
+    // Given an organizer enabling overnight quiet hours
+    // When both times are entered in 24-hour notation
+    // Then the policy submits both times with seconds
     it("sends optional overnight no-reminder quiet hours", async () => {
         const { user } = renderForm();
         await user.click(screen.getByRole("switch"));
-        const quietTimes = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="time"]'));
+        const quietTimes = [screen.getByLabelText("Reconfirmation quiet hours start"), screen.getByLabelText("Reconfirmation quiet hours end")];
         fireEvent.change(quietTimes[0], { target: { value: "22:00" } });
         fireEvent.change(quietTimes[1], { target: { value: "06:00" } });
         await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -125,14 +128,52 @@ describe("ReconfirmPolicyForm", () => {
         await waitFor(() => expect(put).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ quietHoursStart: "22:00:00", quietHoursEnd: "06:00:00" })));
     });
 
+    // Given an organizer enabling quiet hours
+    // When the same start and end are entered
+    // Then the form rejects the window before submitting
     it("blocks equal quiet-hours boundaries before submit", async () => {
         const { user } = renderForm();
         await user.click(screen.getByRole("switch"));
-        const quietTimes = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="time"]'));
+        const quietTimes = [screen.getByLabelText("Reconfirmation quiet hours start"), screen.getByLabelText("Reconfirmation quiet hours end")];
         fireEvent.change(quietTimes[0], { target: { value: "22:00" } });
         fireEvent.change(quietTimes[1], { target: { value: "22:00" } });
         await user.click(screen.getByRole("button", { name: "Save changes" }));
         expect(await screen.findByText("Quiet hours must have different start and end times")).toBeInTheDocument();
+        expect(put).not.toHaveBeenCalled();
+    });
+
+    // Given an organizer enabling overnight quiet hours
+    // When they type 8 PM and 8 AM and submit without blurring the last field
+    // Then the policy saves canonical times without depending on blur or browser locale
+    it("accepts AM/PM quiet hours without requiring blur", async () => {
+        const { user } = renderForm();
+        await user.click(screen.getByRole("switch"));
+        await user.type(screen.getByLabelText("Reconfirmation quiet hours start"), "8:00 PM");
+        const end = screen.getByLabelText("Reconfirmation quiet hours end");
+        await user.type(end, "8:00 AM");
+        fireEvent.submit(end.closest("form")!);
+
+        await waitFor(() => expect(put).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+            quietHoursStart: "20:00:00", quietHoursEnd: "08:00:00",
+        })));
+        expect(screen.queryByText("Enter both quiet-hours times")).not.toBeInTheDocument();
+    });
+
+    // Given an organizer enabling quiet hours
+    // When a time is missing, invalid, or equivalent to the other boundary
+    // Then the form displays a specific validation error and sends nothing
+    it.each([
+        ["20:00", "", "Enter both quiet-hours times"],
+        ["24:00", "08:00", "Enter a valid time, e.g. 20:00 or 8:00 PM"],
+        ["20:00", "8:00 PM", "Quiet hours must have different start and end times"],
+    ])("validates quiet hours %s to %s", async (start, end, message) => {
+        const { user } = renderForm();
+        await user.click(screen.getByRole("switch"));
+        fireEvent.change(screen.getByLabelText("Reconfirmation quiet hours start"), { target: { value: start } });
+        fireEvent.change(screen.getByLabelText("Reconfirmation quiet hours end"), { target: { value: end } });
+        await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+        expect(await screen.findByText(message)).toBeInTheDocument();
         expect(put).not.toHaveBeenCalled();
     });
 

@@ -128,6 +128,16 @@ result.Error.ShouldMatch(Coupon.Errors.ExpiryMustBeInFuture);
 
 Domain tests cover the one-way check-in and cancellation/check-in reciprocal invariant. Integration/API tests cover raw QR validation under the selected team/event, Active-only behavior without start/end gating, timestamp-only activity projection, expected-attendee counting, and concurrent-scan reconciliation (`Success` once; `AlreadyCheckedIn` with the persisted timestamp for competitors). The runtime sequence is documented in [§6.6.3](06-runtime-view.md#663-admin-qr-check-in).
 
+### Reconfirmation-to-waitlist coverage
+
+`SendReconfirmationEmailsJobTests` covers reminder intervals, cycle-scoped successful-email limits, and the one-time policy-close evaluation, including full final-response-period protection and delayed-evaluation boundaries.
+`ReconfirmAutoExpiredIntegrationEventHandlerTests` covers cancellation eligibility, reconfirmed/checked-in protection, idempotency, and stale cycle/ticket/catalog guards.
+`Admitto.Api.Tests/Registrations/ReconfirmWaitlistHandoff/` starts at the evaluator's persisted expiry event and exercises the real Worker, outbox retry, Service Bus, transactional domain-event dispatch, cancellation/offer emails, and attendee coupon redemption through the Partner HTTP endpoint across two workshops.
+The E2E fixture deliberately omits the projected reconfirmation policy to prevent the recurring scheduler from racing this downstream test; scheduler selection remains covered separately by the job integration tests.
+The terminal catalog-version invalidation gap is recorded in [chapter 11](11-risks-and-technical-debt.md).
+The Admin UI's `e2e/reconfirm-policy.spec.ts` exercises real keyboard entry and persistence of overnight AM/PM quiet hours.
+Both quiet-hours forms accept 24-hour and AM/PM text through `app/lib/local-times.ts`, normalize to `HH:mm` before adding seconds to the API request, and reject incomplete or invalid clock times without relying on browser-native segmented time editors.
+
 ## Done-when
 
 - [x] Each quality goal from chapter 1 has at least one scenario.

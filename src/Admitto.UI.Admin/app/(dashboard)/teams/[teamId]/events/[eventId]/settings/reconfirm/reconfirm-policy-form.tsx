@@ -12,6 +12,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card } from "@/components/ui/card";
 import { useCustomForm } from "@/hooks/use-custom-form";
 import { apiClient } from "@/lib/api-client";
+import { normalizeLocalTime } from "@/lib/local-times";
 import { FormError } from "@/components/form-error";
 import type { ConfigureReconfirmPolicyHttpRequest } from "@/lib/admitto-api/generated/types.gen";
 import { TicketedEventDetails } from "../event-detail-types";
@@ -25,13 +26,20 @@ function makeSchema(eventStartsAt: string) {
         opensAt: z.string().min(1, "Opens at is required"),
         closesAt: z.string().min(1, "Closes at is required"),
         minEmailIntervalHours: z.coerce.number().int("Must be a whole number").min(1, "Must be at least 1 hour"),
-        quietHoursEnabled: z.boolean(), quietHoursStart: z.string(), quietHoursEnd: z.string(),
+        quietHoursEnabled: z.boolean(),
+        quietHoursStart: z.string().transform((value) => normalizeLocalTime(value) ?? value.trim()),
+        quietHoursEnd: z.string().transform((value) => normalizeLocalTime(value) ?? value.trim()),
     }).refine((d) => new Date(d.closesAt) > new Date(d.opensAt), { path: ["closesAt"], message: "Close date must be after open date" })
         .refine((d) => new Date(d.closesAt) < new Date(eventStartsAt), { path: ["closesAt"], message: "Reconfirmation window must close before the event start date" })
         .superRefine((d, ctx) => {
             if (!d.quietHoursEnabled) return;
             if (!d.quietHoursStart || !d.quietHoursEnd) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["quietHoursEnd"], message: "Enter both quiet-hours times" });
-            else if (d.quietHoursStart === d.quietHoursEnd) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["quietHoursEnd"], message: "Quiet hours must have different start and end times" });
+            else {
+                for (const field of ["quietHoursStart", "quietHoursEnd"] as const) {
+                    if (!normalizeLocalTime(d[field])) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: "Enter a valid time, e.g. 20:00 or 8:00 PM" });
+                }
+                if (d.quietHoursStart === d.quietHoursEnd) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["quietHoursEnd"], message: "Quiet hours must have different start and end times" });
+            }
         });
 }
 
@@ -66,11 +74,11 @@ export function ReconfirmPolicyForm({ event, teamId, eventId, disabled }: { even
         {form.generalError && <Alert variant="destructive" className="mb-5"><AlertCircle className="h-4 w-4" /><AlertTitle>{form.generalError.title}</AlertTitle><AlertDescription>{form.generalError.detail}</AlertDescription></Alert>}
         {removeError && <Alert variant="destructive" className="mb-5"><AlertCircle className="h-4 w-4" /><AlertTitle>{removeError.title}</AlertTitle><AlertDescription>{removeError.detail}</AlertDescription></Alert>}
         <Form {...form}><form onSubmit={form.submit(onSubmit)}><fieldset disabled={disabled} className="contents"><Card><div className="px-6 divide-y">
-            <FormField control={form.control} name="opensAt" render={({ field }) => <Field label="Window opens" hint="When attendees can start reconfirming."><FormItem className="space-y-1"><FormControl><ZonedDateTimePicker value={field.value} onChange={field.onChange} onBlur={field.onBlur} timeZone={event.timeZone} /></FormControl><FormMessage /></FormItem></Field>} />
-            <FormField control={form.control} name="closesAt" render={({ field }) => <Field label="Window closes" hint="When reconfirmation stops accepting responses."><FormItem className="space-y-1"><FormControl><ZonedDateTimePicker value={field.value} onChange={field.onChange} onBlur={field.onBlur} timeZone={event.timeZone} /></FormControl><FormMessage /></FormItem></Field>} />
-            <FormField control={form.control} name="minEmailIntervalHours" render={({ field }) => <Field label="Minimum reminder interval (hours)" hint="The shortest time between reminder emails for one attendee."><FormItem className="space-y-1"><FormControl><Input type="number" min={1} value={field.value ?? ""} onChange={(e) => field.onChange(e.target.value === "" ? undefined : e.target.valueAsNumber)} /></FormControl><FormMessage /></FormItem></Field>} />
+            <FormField control={form.control} name="opensAt" render={({ field }) => <Field label="Window opens" hint="When reconfirmation reminders can start."><FormItem className="space-y-1"><FormControl><ZonedDateTimePicker value={field.value} onChange={field.onChange} onBlur={field.onBlur} timeZone={event.timeZone} /></FormControl><FormMessage /></FormItem></Field>} />
+            <FormField control={form.control} name="closesAt" render={({ field }) => <Field label="Window closes" hint="When reminders stop. Attendees without a full final response period remain registered and can still reconfirm."><FormItem className="space-y-1"><FormControl><ZonedDateTimePicker value={field.value} onChange={field.onChange} onBlur={field.onBlur} timeZone={event.timeZone} /></FormControl><FormMessage /></FormItem></Field>} />
+            <FormField control={form.control} name="minEmailIntervalHours" render={({ field }) => <Field label="Minimum reminder interval (hours)" hint="The shortest time between reminders, and the response time allowed after the final reminder."><FormItem className="space-y-1"><FormControl><Input type="number" min={1} value={field.value ?? ""} onChange={(e) => field.onChange(e.target.value === "" ? undefined : e.target.valueAsNumber)} /></FormControl><FormMessage /></FormItem></Field>} />
             <FormField control={form.control} name="quietHoursEnabled" render={({ field }) => <Field label="No-reminder quiet hours" hint="Optional local event hours when attendees will not receive reminder emails."><FormItem><FormControl><label className="flex items-center gap-3 text-sm"><input type="checkbox" role="switch" checked={field.value} onChange={(e) => field.onChange(e.target.checked)} className="size-4 accent-primary" /><span>{field.value ? "Enabled" : "Not enabled"}</span></label></FormControl><FormMessage /></FormItem></Field>} />
-            {enabled && <><FormField control={form.control} name="quietHoursStart" render={({ field }) => <Field label="Quiet hours start" hint={`Local time in ${event.timeZone}.`}><FormItem><FormControl><Input type="time" {...field} className="w-36" /></FormControl><FormMessage /></FormItem></Field>} /><FormField control={form.control} name="quietHoursEnd" render={({ field }) => <Field label="Quiet hours end" hint="Overnight quiet hours are supported."><FormItem><FormControl><Input type="time" {...field} className="w-36" /></FormControl><FormMessage /></FormItem></Field>} /></>}
+            {enabled && <><FormField control={form.control} name="quietHoursStart" render={({ field }) => <Field label="Quiet hours start" hint={`Local time in ${event.timeZone}. Use 20:00 or 8:00 PM.`}><FormItem><FormControl><Input type="text" aria-label="Reconfirmation quiet hours start" placeholder="20:00" autoComplete="off" {...field} className="w-36" /></FormControl><FormMessage /></FormItem></Field>} /><FormField control={form.control} name="quietHoursEnd" render={({ field }) => <Field label="Quiet hours end" hint="Use 08:00 or 8:00 AM. Overnight quiet hours are supported."><FormItem><FormControl><Input type="text" aria-label="Reconfirmation quiet hours end" placeholder="08:00" autoComplete="off" {...field} className="w-36" /></FormControl><FormMessage /></FormItem></Field>} /></>}
             {policy && <Field label="Remove policy" hint="Attendees will no longer be asked to reconfirm."><Button type="button" variant="destructive" size="sm" disabled={disabled || isRemoving} onClick={handleRemove}>{isRemoving ? "Removing…" : "Remove policy"}</Button></Field>}
         </div></Card></fieldset></form></Form>
     </div>;

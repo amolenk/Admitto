@@ -67,7 +67,7 @@ export default function EditPoliciesPage() {
                         <CheckCircle2 className="h-4 w-4" />
                         <AlertTitle>Reconfirmation policy configured</AlertTitle>
                         <AlertDescription>
-                            Attendees can reconfirm during the configured window. Reminders respect the minimum interval and any optional no-reminder quiet hours.
+                            Reminders run during the configured window and respect the minimum interval and quiet hours. Attendees without a full final response period at close keep their registration and can still reconfirm.
                         </AlertDescription>
                     </Alert>
                 )}

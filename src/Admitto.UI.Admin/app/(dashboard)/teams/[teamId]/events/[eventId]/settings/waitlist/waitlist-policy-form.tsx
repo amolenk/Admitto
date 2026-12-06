@@ -10,6 +10,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card } from "@/components/ui/card";
 import { useCustomForm } from "@/hooks/use-custom-form";
 import { apiClient } from "@/lib/api-client";
+import { normalizeLocalTime } from "@/lib/local-times";
 import { TicketedEventDetails } from "../event-detail-types";
 
 function Field({ label, hint, children }: {
@@ -28,9 +29,15 @@ function Field({ label, hint, children }: {
     );
 }
 
+const localTimeSchema = z.string()
+    .transform((value) => normalizeLocalTime(value) ?? value.trim())
+    .refine((value) => normalizeLocalTime(value) !== undefined, "Enter a valid time, e.g. 20:00 or 8:00 PM");
+
 const waitlistPolicySchema = z.object({
-    quietHoursStart: z.string().regex(/^\d{2}:\d{2}$/, "Must be HH:MM"),
-    quietHoursEnd: z.string().regex(/^\d{2}:\d{2}$/, "Must be HH:MM"),
+    quietHoursStart: localTimeSchema,
+    quietHoursEnd: localTimeSchema,
+}).refine((values) => values.quietHoursStart !== values.quietHoursEnd, {
+    path: ["quietHoursEnd"], message: "Quiet hours must have different start and end times",
 });
 
 type WaitlistPolicyValues = z.infer<typeof waitlistPolicySchema>;
@@ -109,10 +116,10 @@ export function WaitlistPolicyForm({
                                     control={form.control}
                                     name="quietHoursStart"
                                     render={({ field }) => (
-                                        <Field label="Quiet hours start" hint="Local event time when quiet hours begin.">
+                                        <Field label="Quiet hours start" hint="Local event time. Use 20:00 or 8:00 PM.">
                                             <FormItem className="space-y-1">
                                                 <FormControl>
-                                                    <Input type="time" {...field} className="w-36" />
+                                                    <Input type="text" aria-label="Waitlist quiet hours start" placeholder="20:00" autoComplete="off" {...field} className="w-36" />
                                                 </FormControl>
                                                 <FormMessage />
                                             </FormItem>
@@ -124,10 +131,10 @@ export function WaitlistPolicyForm({
                                     control={form.control}
                                     name="quietHoursEnd"
                                     render={({ field }) => (
-                                        <Field label="Quiet hours end" hint="Claim deadlines resume from this local event time.">
+                                        <Field label="Quiet hours end" hint="Use 08:00 or 8:00 AM. Claim deadlines resume from this local time.">
                                             <FormItem className="space-y-1">
                                                 <FormControl>
-                                                    <Input type="time" {...field} className="w-36" />
+                                                    <Input type="text" aria-label="Waitlist quiet hours end" placeholder="08:00" autoComplete="off" {...field} className="w-36" />
                                                 </FormControl>
                                                 <FormMessage />
                                             </FormItem>

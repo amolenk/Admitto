@@ -271,9 +271,10 @@ describe("RegistrationsPage", () => {
         const reconfirmedRow = screen.getByText("reconfirmed@example.com").closest("tr") as HTMLElement;
         const registeredRow = screen.getByText("registered@example.com").closest("tr") as HTMLElement;
 
-        expect(within(cancelledRow).getByText("3/7/2026, 09:15:00")).toBeInTheDocument();
-        expect(within(reconfirmedRow).getByText("3/5/2026, 12:30:00")).toBeInTheDocument();
-        expect(within(registeredRow).getByText("3/1/2026, 10:00:00")).toBeInTheDocument();
+        const hostDate = (iso: string) => new Date(iso).toLocaleString(undefined, { hour12: false });
+        expect(within(cancelledRow).getByText(hostDate(cancelled.cancelledAt!))).toBeInTheDocument();
+        expect(within(reconfirmedRow).getByText(hostDate(reconfirmed.reconfirmedAt!))).toBeInTheDocument();
+        expect(within(registeredRow).getByText(hostDate(registered.createdAt))).toBeInTheDocument();
     });
 
     // Given attendees with different names and emails

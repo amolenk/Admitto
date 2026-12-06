@@ -53,7 +53,7 @@ function renderForm(
     );
 }
 
-/** The two `<input type="time">` fields, in document order (start, then end). */
+/** The two local-time fields, in document order (start, then end). */
 function timeInputs() {
     return screen.getAllByDisplayValue(/^\d{2}:\d{2}$/) as HTMLInputElement[];
 }
@@ -102,6 +102,38 @@ describe("WaitlistPolicyForm", () => {
                 },
             ),
         );
+    });
+
+    // Given an organizer changing waitlist quiet hours
+    // When they type an overnight AM/PM window
+    // Then the form sends the equivalent 24-hour times
+    it("accepts AM/PM times for waitlist quiet hours", async () => {
+        const { user } = renderForm();
+        await user.clear(screen.getByLabelText("Waitlist quiet hours start"));
+        await user.type(screen.getByLabelText("Waitlist quiet hours start"), "8:00 PM");
+        await user.clear(screen.getByLabelText("Waitlist quiet hours end"));
+        await user.type(screen.getByLabelText("Waitlist quiet hours end"), "8:00 AM");
+        await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+        await waitFor(() => expect(put).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+            quietHoursStart: "20:00:00", quietHoursEnd: "08:00:00",
+        })));
+    });
+
+    // Given an organizer changing waitlist quiet hours
+    // When a clock time is invalid or both boundaries represent the same time
+    // Then validation prevents saving
+    it.each([
+        ["24:00", "08:00", "Enter a valid time, e.g. 20:00 or 8:00 PM"],
+        ["20:00", "8:00 PM", "Quiet hours must have different start and end times"],
+    ])("rejects invalid quiet hours %s to %s", async (start, end, message) => {
+        const { user } = renderForm();
+        fireEvent.change(screen.getByLabelText("Waitlist quiet hours start"), { target: { value: start } });
+        fireEvent.change(screen.getByLabelText("Waitlist quiet hours end"), { target: { value: end } });
+        await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+        expect(await screen.findByText(message)).toBeInTheDocument();
+        expect(put).not.toHaveBeenCalled();
     });
 
     // Given the save button is disabled until something changes

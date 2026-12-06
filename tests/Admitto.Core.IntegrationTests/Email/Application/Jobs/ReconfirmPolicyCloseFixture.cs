@@ -14,17 +14,20 @@ internal sealed class ReconfirmPolicyCloseFixture
 {
     private readonly IReadOnlyList<RegistrationListItemDto> _candidates;
     private readonly IReadOnlyList<(Guid RegistrationId, string Email, Guid CycleId)> _sentLogs;
+    private readonly TimeSpan _lastEmailAge;
 
     private ReconfirmPolicyCloseFixture(
         DateTimeOffset now,
         IReadOnlyList<RegistrationListItemDto> candidates,
-        IReadOnlyList<(Guid RegistrationId, string Email, Guid CycleId)> sentLogs)
+        IReadOnlyList<(Guid RegistrationId, string Email, Guid CycleId)> sentLogs,
+        TimeSpan? lastEmailAge = null)
     {
         Now = now;
         TeamId = TeamId.New();
         EventId = TicketedEventId.New();
         _candidates = candidates;
         _sentLogs = sentLogs;
+        _lastEmailAge = lastEmailAge ?? TimeSpan.FromHours(48);
     }
 
     public TeamId TeamId { get; }
@@ -50,14 +53,15 @@ internal sealed class ReconfirmPolicyCloseFixture
             ]);
     }
 
-    public static ReconfirmPolicyCloseFixture SingleMaxed(DateTimeOffset now)
+    public static ReconfirmPolicyCloseFixture SingleMaxed(DateTimeOffset now, TimeSpan? lastEmailAge = null)
     {
         var registrationId = Guid.NewGuid();
         var cycleId = Guid.NewGuid();
         return new(
             now,
-            [RegistrationItem(registrationId, "alice@example.com", now.AddDays(-2), 1, cycleId)],
-            [(registrationId, "alice@example.com", cycleId)]);
+            [RegistrationItem(registrationId, "alice@example.com", now.AddDays(-10), 1, cycleId)],
+            [(registrationId, "alice@example.com", cycleId)],
+            lastEmailAge);
     }
 
     public async ValueTask SetupAsync(IntegrationTestEnvironment environment)
@@ -69,7 +73,8 @@ internal sealed class ReconfirmPolicyCloseFixture
                     .ForTeam(TeamId)
                     .ForEvent(EventId)
                     .At(Now)
-                    .WithWindow(Now.AddHours(-1), Now)
+                    .WithWindow(Now.AddDays(-10), Now)
+                    .WithMinEmailIntervalHours(48)
                     .WithQuietHours(new TimeOnly(22), new TimeOnly(8))
                     .Build());
 
@@ -83,8 +88,8 @@ internal sealed class ReconfirmPolicyCloseFixture
                     BuiltInEmailTemplateNames.Reconfirmation,
                     "Please reconfirm",
                     EmailLogStatus.Sent,
-                    Now.AddMinutes(-30),
-                    Now.AddMinutes(-30),
+                    Now - _lastEmailAge,
+                    Now - _lastEmailAge,
                     registrationId: RegistrationId.From(registrationId),
                     registrationCycleId: RegistrationCycleId.From(cycleId)));
             }

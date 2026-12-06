@@ -315,6 +315,48 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
         (await LoadOutboxMessagesAsync()).ShouldHaveSingleItem();
     }
 
+    // Given an unreconfirmed attendee at their reminder maximum with a 48-hour response period
+    // When the policy closes before, exactly at, or after the response period ends
+    // Then automatic expiry is requested only when the full response period elapsed before close
+    [TestMethod]
+    [DataRow(172799, false)]
+    [DataRow(172800, true)]
+    [DataRow(172801, true)]
+    public async ValueTask Execute_AtPolicyClose_RespectsFinalResponsePeriod(int lastEmailAgeSeconds, bool expires)
+    {
+        var now = new DateTimeOffset(2030, 6, 1, 18, 0, 0, TimeSpan.Zero);
+        var fixture = ReconfirmPolicyCloseFixture.SingleMaxed(now, TimeSpan.FromSeconds(lastEmailAgeSeconds));
+        await fixture.SetupAsync(Environment);
+
+        await BuildJob(fixture.Facade(), new FakeTimeProvider(now)).Execute(JobContext());
+
+        (await LoadEmailLogsAsync()).ShouldHaveSingleItem();
+        var outbox = await LoadOutboxMessagesAsync();
+        outbox.Count.ShouldBe(expires ? 1 : 0);
+        if (expires)
+            GetRegistrationIds(outbox[0].Payload).ShouldBe([fixture.MaxedRegistrationId]);
+    }
+
+    // Given a maxed attendee whose final response period had not elapsed when the policy closed
+    // When the first closing evaluation is delayed until after that response period
+    // Then the registration is preserved and later ticks never request its expiry
+    [TestMethod]
+    public async ValueTask Execute_DelayedPolicyClose_PreservesAttendeeWhoseResponsePeriodWasIncompleteAtClose()
+    {
+        var closesAt = new DateTimeOffset(2030, 6, 1, 18, 0, 0, TimeSpan.Zero);
+        var fixture = ReconfirmPolicyCloseFixture.SingleMaxed(closesAt, TimeSpan.FromHours(8));
+        await fixture.SetupAsync(Environment);
+        var clock = new FakeTimeProvider(closesAt.AddDays(3));
+        var job = BuildJob(fixture.Facade(), clock);
+
+        await job.Execute(JobContext());
+        clock.Advance(TimeSpan.FromHours(1));
+        await job.Execute(JobContext());
+
+        (await LoadOutboxMessagesAsync()).ShouldBeEmpty();
+        (await LoadEmailLogsAsync()).ShouldHaveSingleItem();
+    }
+
     // Given a registered attendee with only failed and pending reconfirmation logs
     // When the hourly evaluator runs
     // Then the attendee remains eligible because only sent emails count

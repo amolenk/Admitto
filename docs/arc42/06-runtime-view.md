@@ -406,15 +406,25 @@ sequenceDiagram
         Eval->>Eval: claim durable policy-close evaluation
         Eval->>Facade: QueryRegistrationsAsync(Status=Registered, HasReconfirmed=false)
         Facade-->>Eval: candidate projection
-        Eval->>Eval: ignore quiet hours and minimum interval; count successful logs
-        Eval->>Eval: select only attendees at effective maximum
+        Eval->>Eval: ignore quiet hours; count successful logs
+        Eval->>Eval: select attendees at maximum whose final response period elapsed at closesAt
         Eval->>Outbox: ReconfirmAutoExpiredIntegrationEvent (selected attendees only)
         Note over Eval: no batch is created; repeated interval ticks are no-ops
       end
     end
 ```
 
-**Eligibility**: routine evaluation requires an enabled policy, an Active event, and the evaluation start instant in the half-open window `[opensAt, closesAt)`. Optional event-local quiet hours gate starting routine reconfirmation delivery. For each registered attendee with `HasReconfirmed=false`, the configured minimum whole-hour interval since registration or the last reconfirmation email must also have elapsed. The same check is applied again by the authoritative pre-SMTP delivery gate. Only successfully delivered reconfirmation emails matched to the registration's current cycle count toward that cycle's strictest ticket-type maximum. During routine evaluation, an otherwise-due attendee already at that maximum is auto-cancelled through the normal flow instead of receiving another reminder. At the first scheduler tick where `now >= closesAt`, the job makes one durable terminal evaluation, creates no routine delivery work, ignores quiet hours and the minimum interval, and auto-cancels only registered, unreconfirmed attendees already at the effective maximum. Below-max attendees remain registered and can still reconfirm. The cancellation event follows the normal cancellation flow, whose Email handler dispatches the reconfirm-cancelled notification without quiet-hours gating. There is no policy-close trigger or dynamic reconfirmation fan-out trigger.
+**Eligibility**: routine evaluation requires an enabled policy, an Active event, and the evaluation start instant in the half-open window `[opensAt, closesAt)`.
+Optional event-local quiet hours gate starting routine reconfirmation delivery.
+For each registered attendee with `HasReconfirmed=false`, the configured minimum whole-hour interval since registration or the last reconfirmation email must also have elapsed.
+The same check is applied again by the authoritative pre-SMTP delivery gate.
+Only successfully delivered reconfirmation emails matched to the registration's current cycle count toward that cycle's strictest ticket-type maximum.
+During routine evaluation, an otherwise-due attendee already at that maximum is auto-cancelled through the normal flow instead of receiving another reminder.
+At the first scheduler tick where `now >= closesAt`, the job makes one durable terminal evaluation, creates no routine delivery work, ignores quiet hours, and auto-cancels only registered, unreconfirmed attendees already at the effective maximum whose minimum interval after the final successful email had fully elapsed at `closesAt`.
+The response-period check uses the policy close instant, not the scheduler tick, so a delayed evaluation cannot cancel someone whose response period was incomplete when the campaign ended.
+Below-max attendees and attendees whose final response period was incomplete at close remain registered permanently for that closed campaign and can still reconfirm; later ticks do not cancel them.
+The cancellation event follows the normal cancellation flow, whose Email handler dispatches the reconfirm-cancelled notification without quiet-hours gating.
+There is no policy-close trigger or dynamic reconfirmation fan-out trigger.
 
 **Attendee reconfirm action**: the reconfirm email CTA points at the Admitto public `reconfirm_link` (`/e/{publicSlug}/reconfirm/{registrationId}`), which redirects to the event website. The event website then POSTs back to the API-key-authenticated partner endpoint `POST /api/events/{eventSlug}/registrations/{registrationId}/reconfirm`, invoking `Registration.Reconfirm()` (idempotent; rejected for a cancelled or waitlisted registration). This sets `HasReconfirmed=true`, so the attendee drops out of the next evaluation's candidate set. As with other partner endpoints, the write is audited against the API key's team identity. A new registration or a reset/reregistration after cancellation starts a fresh reconfirmation cycle.
 
