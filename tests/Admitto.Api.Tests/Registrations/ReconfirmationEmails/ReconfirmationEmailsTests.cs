@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Net;
+using System.Text.RegularExpressions;
 using Amolenk.Admitto.Api.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Shouldly;
@@ -10,7 +12,7 @@ public sealed class ReconfirmationEmailsTests(TestContext testContext) : EndToEn
 {
     // Given held tickets with a one-email limit and two waitlists plus a waitlist-only attendee
     // When the real Worker sends a reconfirmation email and the attendee reconfirms through the Partner API
-    // Then the final warning and separate waitlists are clear and reconfirming grants no waitlisted tickets
+    // Then the advertised deadline precedes cancellation eligibility and reconfirming grants no waitlisted tickets
     [TestMethod]
     public async Task Reconfirmation_MixedTickets_DeliversFinalWarningWithoutGrantingWaitlistedPlaces()
     {
@@ -36,6 +38,16 @@ public sealed class ReconfirmationEmailsTests(TestContext testContext) : EndToEn
             body.ShouldContain("Reconfirming does not guarantee a place for any waitlisted ticket.");
             body.ShouldContain("we'll email you an offer, which you'll need to claim.");
         }
+
+        var deadlineMatch = Regex.Match(email.GetProperty("text").GetString()!,
+            @"Please reconfirm by (?<deadline>\d{1,2} \w+ \d{4}, \d{2}:\d{2}) \(Europe/Amsterdam\)");
+        deadlineMatch.Success.ShouldBeTrue();
+        var localDeadline = DateTime.ParseExact(deadlineMatch.Groups["deadline"].Value,
+            "d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture);
+        var displayedDeadline = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(
+            localDeadline, TimeZoneInfo.FindSystemTimeZoneById("Europe/Amsterdam")));
+        var sentAt = await fixture.WaitForReminderSentAtAsync(Environment, testContext.CancellationToken);
+        displayedDeadline.ShouldBeLessThanOrEqualTo(sentAt.AddHours(1));
 
         using var partner = Environment.CreatePartnerApiClient(ApiKeyTestHelper.TestRawKey);
         var response = await partner.PostAsync(

@@ -444,10 +444,10 @@ internal sealed class SendReconfirmationEmailsJob(
         var isFinal = state.EffectiveMaxReconfirmationEmails is { } maximum
             && admission.SuccessfulEmailCount + 1 == maximum;
         var responseDeadline = now + state.MinimumEmailInterval;
-        // Round up for minute-resolution display, never shortening the response period.
-        var remainder = responseDeadline.Ticks % TimeSpan.TicksPerMinute;
-        if (remainder != 0)
-            responseDeadline = responseDeadline.AddTicks(TimeSpan.TicksPerMinute - remainder);
+        // Check campaign protection at full precision, then round down only for
+        // display so the advertised deadline cannot outlast cancellation eligibility.
+        var hasResponseDeadline = isFinal && responseDeadline <= state.PolicyClosesAt;
+        var displayedDeadline = responseDeadline.AddTicks(-(responseDeadline.Ticks % TimeSpan.TicksPerMinute));
         return scope.Render(new ReconfirmationIntent(
             candidate.FirstName,
             RegistrationId.From(candidate.RegistrationId),
@@ -455,7 +455,7 @@ internal sealed class SendReconfirmationEmailsJob(
             state.WaitlistedTicketTypes,
             state.EffectiveMaxReconfirmationEmails.HasValue,
             isFinal,
-            isFinal && responseDeadline <= state.PolicyClosesAt ? responseDeadline : null,
+            hasResponseDeadline ? displayedDeadline : null,
             state.TimeZone));
     }
 

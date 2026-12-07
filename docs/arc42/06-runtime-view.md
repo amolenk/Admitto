@@ -423,7 +423,8 @@ Every reminder for a registration with a configured held-ticket maximum warns th
 The reminder that reaches the current authoritative maximum has a "Final reminder" subject and a stronger warning; failed attempts and successful emails from older cycles do not advance that reminder number.
 Immediately before each SMTP attempt, Email renders the live confirmed ticket names and active waitlist names returned by the Registrations delivery facade, keeping those lists separate and explaining that reconfirmation grants no waitlisted place and any future offer must be claimed.
 Waitlist-only registrations remain ineligible for reconfirmation; outstanding offers are not described as active queue entries.
-The final reminder shows a response deadline in the authoritative event time zone only when the send-attempt instant plus the full minimum email interval, rounded up to the next minute for display, fits before the authoritative policy close.
+The final reminder shows a response deadline in the authoritative event time zone only when the send-attempt instant plus the full minimum email interval fits before the authoritative policy close, checked at full precision before display rounding.
+The advertised deadline is rounded down to the minute so it cannot outlast cancellation eligibility; rounding affects display only and never shortens the actual response period measured from successful delivery.
 This is a requested response deadline, not a promise of an exact cancellation time: successful SMTP completion starts the actual response period, and scheduler timing and quiet hours can delay cancellation.
 If the full response period cannot fit, the final reminder omits the deadline rather than shortening it to campaign close.
 During routine evaluation, an otherwise-due attendee already at that maximum is auto-cancelled through the normal flow instead of receiving another reminder.

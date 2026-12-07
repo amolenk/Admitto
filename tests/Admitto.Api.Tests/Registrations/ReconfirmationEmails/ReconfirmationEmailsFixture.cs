@@ -1,6 +1,7 @@
 using Amolenk.Admitto.Api.Tests.Infrastructure;
 using Amolenk.Admitto.Api.Tests.Infrastructure.Hosting;
 using Amolenk.Admitto.Core.Email.Application.Projections.EventEmailContext;
+using Amolenk.Admitto.Core.Email.Domain.ValueObjects;
 using Amolenk.Admitto.Core.Registrations.Contracts.IntegrationEvents;
 using Amolenk.Admitto.Core.Registrations.Contracts.ValueObjects;
 using Amolenk.Admitto.Core.Registrations.Domain.Entities;
@@ -18,6 +19,22 @@ internal sealed class ReconfirmationEmailsFixture
     public string EventSlug { get; private set; } = string.Empty;
     private ReconfirmationEmailsFixture() { }
     public static ReconfirmationEmailsFixture WithMixedTicketsAndWaitlists() => new();
+
+    public async Task<DateTimeOffset> WaitForReminderSentAtAsync(EndToEndTestEnvironment environment, CancellationToken ct)
+    {
+        var timeout = DateTimeOffset.UtcNow.AddSeconds(10);
+        while (DateTimeOffset.UtcNow < timeout)
+        {
+            var sentAt = await environment.EmailDatabase.Context.EmailLog.AsNoTracking()
+                .Where(log => log.RegistrationId == AttendeeId && log.Status == EmailLogStatus.Sent)
+                .Select(log => log.SentAt)
+                .SingleOrDefaultAsync(ct);
+            if (sentAt is { } instant)
+                return instant;
+            await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
+        }
+        throw new TimeoutException("The reconfirmation email was not recorded as sent.");
+    }
 
     public async Task SetupAsync(EndToEndTestEnvironment environment)
     {

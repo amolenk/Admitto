@@ -132,8 +132,9 @@ Domain tests cover the one-way check-in and cancellation/check-in reciprocal inv
 
 `SendReconfirmationEmailsJobTests` covers reminder intervals, cycle-scoped successful-email limits, and the one-time policy-close evaluation, including full final-response-period protection and delayed-evaluation boundaries.
 It also verifies cancellation warnings, final-subject selection, event-local response deadlines, deadline omission near campaign close, and separate confirmed-ticket/waitlist wording in HTML and plain text.
+Deadline regression tests verify that partial-minute deadlines are rounded down for display, that cancellation cannot become eligible before the advertised deadline, and that full-precision campaign-close protection is checked before rounding.
 `GetReconfirmDeliveryStateTests` verifies authoritative ticket names and active waitlist names without letting waitlisted ticket limits affect the held-ticket maximum.
-`Admitto.Api.Tests/Registrations/ReconfirmationEmails/` exercises the real recurring Worker and SMTP delivery, then reconfirms through the Partner API to verify that waiting-list entries stay queued and grant no tickets.
+`Admitto.Api.Tests/Registrations/ReconfirmationEmails/` exercises the real recurring Worker and SMTP delivery, checks the advertised deadline against the persisted successful-send timestamp, then reconfirms through the Partner API to verify that waiting-list entries stay queued and grant no tickets.
 The E2E AppHost overrides the Worker evaluation interval to one minute; production scheduling is unchanged.
 `ReconfirmAutoExpiredIntegrationEventHandlerTests` covers cancellation eligibility, reconfirmed/checked-in protection, idempotency, and stale cycle/ticket/catalog guards.
 `Admitto.Api.Tests/Registrations/ReconfirmWaitlistHandoff/` starts at the evaluator's persisted expiry event and exercises the real Worker, outbox retry, Service Bus, transactional domain-event dispatch, cancellation/offer emails, and attendee coupon redemption through the Partner HTTP endpoint across two workshops.

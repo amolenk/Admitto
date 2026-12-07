@@ -39,6 +39,62 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
     private FakeSmtpBatchSender _lastSender = default!;
     private int _eventCompositionScopeCreations;
 
+    // Given a final reminder starting at thirty seconds past the minute and completing one second later
+    // When the reminder is sent and a later evaluation reaches cancellation eligibility
+    // Then the advertised deadline has already passed before cancellation can be requested
+    [TestMethod]
+    public async ValueTask Execute_FinalReminderWithPartialMinute_AdvertisesDeadlineBeforeCancellationEligibility()
+    {
+        var fixture = ReconfirmationReminderFixture.WithReminder(1);
+        await fixture.SetupAsync(Environment);
+        var clock = new FakeTimeProvider(fixture.Now);
+        var job = BuildJob(fixture.Facade, clock);
+        _lastSender.OnBeforeSendAsync = _ =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            return Task.CompletedTask;
+        };
+
+        await job.Execute(JobContext());
+
+        var message = _lastSender.SentMessages.ShouldHaveSingleItem();
+        message.TextBody.ShouldContain("1 June 2030, 13:00 (Europe/Amsterdam)");
+        message.HtmlBody.ShouldContain("1 June 2030, 13:00 (Europe/Amsterdam)");
+        var sentAt = (await LoadEmailLogsAsync()).Single(log => log.SentAt >= fixture.Now).SentAt!.Value;
+        var displayedDeadline = fixture.Now.AddHours(1).AddSeconds(-30);
+        displayedDeadline.ShouldBeLessThanOrEqualTo(sentAt.AddHours(1));
+
+        clock.SetUtcNow(sentAt.AddHours(1).AddTicks(-1));
+        await BuildJob(fixture.Facade, clock).Execute(JobContext());
+        (await LoadOutboxMessagesAsync()).ShouldBeEmpty();
+        clock.SetUtcNow(fixture.Now.AddHours(1).AddSeconds(15));
+        await BuildJob(fixture.Facade, clock).Execute(JobContext());
+
+        (await LoadOutboxMessagesAsync()).ShouldHaveSingleItem();
+        clock.GetUtcNow().ShouldBeGreaterThan(displayedDeadline);
+        clock.GetUtcNow().ShouldBeLessThan(displayedDeadline.AddMinutes(1));
+    }
+
+    // Given campaign close within the minute containing a final reminder's full-precision response deadline
+    // When the deadline is considered for display
+    // Then it is shown only if the full response period fits before close regardless of display rounding
+    [TestMethod]
+    [DataRow(-1, false)]
+    [DataRow(0, true)]
+    [DataRow(29, true)]
+    public async ValueTask Execute_FinalReminderAtCampaignBoundary_ChecksFullPrecisionBeforeRounding(int seconds, bool hasDeadline)
+    {
+        var fixture = ReconfirmationReminderFixture.WithReminder(1);
+        await fixture.SetupAsync(Environment);
+        await fixture.CloseCampaignAtAsync(Environment, fixture.Now.AddHours(1).AddSeconds(seconds));
+
+        await BuildJob(fixture.Facade, new FakeTimeProvider(fixture.Now)).Execute(JobContext());
+
+        var message = _lastSender.SentMessages.ShouldHaveSingleItem();
+        foreach (var body in new[] { message.TextBody, message.HtmlBody })
+            body.Contains("1 June 2030, 13:00 (Europe/Amsterdam)", StringComparison.Ordinal).ShouldBe(hasDeadline);
+    }
+
     // Given held tickets with a reminder limit and unrelated failed or old-cycle attempts
     // When a reminder is delivered
     // Then every reminder warns of whole-registration cancellation and only the limit-reaching one is final
@@ -60,7 +116,7 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
         {
             body.ShouldContain("your entire registration may be cancelled, including all confirmed tickets");
             body.Contains("This is your final reconfirmation reminder.", StringComparison.Ordinal).ShouldBe(final);
-            body.Contains("1 June 2030, 13:01 (Europe/Amsterdam)", StringComparison.Ordinal).ShouldBe(final);
+            body.Contains("1 June 2030, 13:00 (Europe/Amsterdam)", StringComparison.Ordinal).ShouldBe(final);
         }
         (await LoadEmailLogsAsync()).Single(log => log.SentAt >= fixture.Now).Subject.ShouldBe(message.Subject);
     }

@@ -2,6 +2,7 @@ using Amolenk.Admitto.Core.Email.Application.Composing;
 using Amolenk.Admitto.Core.Email.Domain.Entities;
 using Amolenk.Admitto.Core.Email.Domain.ValueObjects;
 using Amolenk.Admitto.Core.Registrations.Contracts;
+using Amolenk.Admitto.Core.Registrations.Contracts.IntegrationEvents;
 using Amolenk.Admitto.Core.Registrations.Contracts.ValueObjects;
 using Amolenk.Admitto.Core.Shared.Kernel.ValueObjects;
 using Amolenk.Admitto.Testing.Builders.Email.Application;
@@ -65,6 +66,14 @@ internal sealed class ReconfirmationReminderFixture
 
     public void RenameTickets(string confirmed, string waitlisted) =>
         DeliveryState = DeliveryState with { TicketTypes = [confirmed], WaitlistedTicketTypes = [waitlisted] };
+
+    public async Task CloseCampaignAtAsync(IntegrationTestEnvironment environment, DateTimeOffset closesAt)
+    {
+        DeliveryState = DeliveryState with { PolicyClosesAt = closesAt, DeliveryCutoffAt = closesAt };
+        await environment.EmailDatabase.SeedAsync(db =>
+            db.EventEmailContexts.Find(TeamId, EventId)!.UpdateReconfirmPolicy(1,
+                new TicketedEventReconfirmPolicySnapshot(Now.AddDays(-5), closesAt, 1, null, null), Now));
+    }
 
     private EmailLog Log(RegistrationListItemDto candidate, DateTimeOffset at, EmailLogStatus status) =>
         EmailLog.Create(TeamId, EventId, $"reconfirm:{Guid.NewGuid():N}", EmailAddress.From(candidate.Email),
