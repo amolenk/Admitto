@@ -6,6 +6,7 @@ using Amolenk.Admitto.Core.Registrations.Contracts.ValueObjects;
 using Amolenk.Admitto.Core.Registrations.Domain.Entities;
 using Amolenk.Admitto.Core.Registrations.Domain.ValueObjects;
 using Amolenk.Admitto.Core.Shared.Kernel.ValueObjects;
+using Microsoft.EntityFrameworkCore;
 using TeamBuilder = Amolenk.Admitto.Testing.Builders.Organization.Application.TeamBuilder;
 
 namespace Amolenk.Admitto.Api.Tests.Registrations.ReconfirmationEmails;
@@ -64,6 +65,11 @@ internal sealed class ReconfirmationEmailsFixture
             db.Registrations.AddRange(attendee, waitlistOnly);
             db.Waitlists.AddRange(waitlists);
         });
+        // AuditInterceptor stamps new rows with wall-clock time, so age the
+        // persisted registrations before enabling recurring reminder evaluation.
+        await environment.RegistrationsDatabase.Context.Registrations
+            .Where(r => r.EventId == EventId)
+            .ExecuteUpdateAsync(update => update.SetProperty(r => r.CreatedAt, now.AddDays(-3)));
         await environment.EmailDatabase.SeedAsync(db =>
         {
             var context = EventEmailContextView.CreatePartial(team.Id, EventId, now);
