@@ -20,6 +20,7 @@ using Amolenk.Admitto.Core.Shared.Infrastructure.Persistence.Outbox;
 using Amolenk.Admitto.Core.Shared.Kernel.ValueObjects;
 using Amolenk.Admitto.Testing.Builders.Email.Application;
 using Amolenk.Admitto.Testing.Builders.Email.Domain;
+using Amolenk.Admitto.Testing.Infrastructure.TestContexts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -119,6 +120,8 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
             body.Contains("1 June 2030, 13:00 (Europe/Amsterdam)", StringComparison.Ordinal).ShouldBe(final);
         }
         (await LoadEmailLogsAsync()).Single(log => log.SentAt >= fixture.Now).Subject.ShouldBe(message.Subject);
+        await EmailPreviewWriter.WriteAsync($"limited-{maximum}-reminder-{sent + 1}",
+            "Integration test: real composition, fake SMTP", message);
     }
 
     // Given a final reminder whose full response period extends beyond campaign close
@@ -136,6 +139,8 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
         message.Subject.ShouldStartWith("Final reminder:");
         message.TextBody.ShouldNotContain("Please reconfirm by");
         message.HtmlBody.ShouldNotContain("Please reconfirm by");
+        await EmailPreviewWriter.WriteAsync("final-without-deadline",
+            "Integration test: full response period extends beyond campaign close", message);
     }
 
     // Given only held tickets without a reminder limit
@@ -158,6 +163,8 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
             body.ShouldContain("Conference");
             body.ShouldContain("Workshop A");
         }
+        await EmailPreviewWriter.WriteAsync("unlimited-no-cancellation-warning",
+            "Integration test: real composition, fake SMTP", message);
     }
 
     // Given an attendee holding tickets and waiting for two other workshops
@@ -185,6 +192,8 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
             body.ShouldContain("Reconfirming does not guarantee a place for any waitlisted ticket.");
             body.ShouldContain("we'll email you an offer, which you'll need to claim.");
         }
+        await EmailPreviewWriter.WriteAsync($"waitlists-reminder-{sent + 1}",
+            "Integration test: confirmed tickets plus two active waitlists, fake SMTP", message);
     }
 
     // Given confirmed and waitlisted ticket names containing HTML characters

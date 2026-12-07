@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
 using Amolenk.Admitto.Api.Tests.Infrastructure;
+using Amolenk.Admitto.Core.Email.Application.Sending;
+using Amolenk.Admitto.Testing.Infrastructure.TestContexts;
 using Microsoft.EntityFrameworkCore;
 using Shouldly;
 
@@ -64,5 +66,9 @@ public sealed class ReconfirmationEmailsTests(TestContext testContext) : EndToEn
             .ToListAsync(testContext.CancellationToken);
         waitlists.Count.ShouldBe(2);
         waitlists.ShouldAllBe(w => w.HasActiveEntry(attendee.Email));
+        await EmailPreviewWriter.WriteAsync("real-smtp-final-with-waitlists",
+            "E2E test: real recurring Worker and MailDev SMTP capture", new EmailMessage(
+                "mixed@example.com", "Alice Attendee", email.GetProperty("subject").GetString()!,
+                email.GetProperty("text").GetString()!, email.GetProperty("html").GetString()!));
     }
 }
