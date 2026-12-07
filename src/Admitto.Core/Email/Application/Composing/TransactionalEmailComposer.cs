@@ -165,7 +165,7 @@ internal sealed class TransactionalEmailComposer(
     /// (e.g. <c>"5 September 2026, 16:30 (Europe/Amsterdam)"</c>). Falls back to UTC for a missing or unrecognized
     /// zone.
     /// </summary>
-    private static string FormatWithTimeZone(DateTimeOffset instant, string timeZoneId)
+    internal static string FormatWithTimeZone(DateTimeOffset instant, string timeZoneId)
     {
         TimeZoneInfo timeZone;
         try

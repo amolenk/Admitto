@@ -419,6 +419,14 @@ Optional event-local quiet hours gate starting routine reconfirmation delivery.
 For each registered attendee with `HasReconfirmed=false`, the configured minimum whole-hour interval since registration or the last reconfirmation email must also have elapsed.
 The same check is applied again by the authoritative pre-SMTP delivery gate.
 Only successfully delivered reconfirmation emails matched to the registration's current cycle count toward that cycle's strictest ticket-type maximum.
+Every reminder for a registration with a configured held-ticket maximum warns that the entire registration, including all confirmed tickets, may be cancelled if the attendee does not reconfirm.
+The reminder that reaches the current authoritative maximum has a "Final reminder" subject and a stronger warning; failed attempts and successful emails from older cycles do not advance that reminder number.
+Immediately before each SMTP attempt, Email renders the live confirmed ticket names and active waitlist names returned by the Registrations delivery facade, keeping those lists separate and explaining that reconfirmation grants no waitlisted place and any future offer must be claimed.
+Waitlist-only registrations remain ineligible for reconfirmation; outstanding offers are not described as active queue entries.
+The final reminder shows a response deadline in the authoritative event time zone only when the send-attempt instant plus the full minimum email interval fits before the authoritative policy close, checked at full precision before display rounding.
+The advertised deadline is rounded down to the minute so it cannot outlast cancellation eligibility; rounding affects display only and never shortens the actual response period measured from successful delivery.
+This is a requested response deadline, not a promise of an exact cancellation time: successful SMTP completion starts the actual response period, and scheduler timing and quiet hours can delay cancellation.
+If the full response period cannot fit, the final reminder omits the deadline rather than shortening it to campaign close.
 During routine evaluation, an otherwise-due attendee already at that maximum is auto-cancelled through the normal flow instead of receiving another reminder.
 At the first scheduler tick where `now >= closesAt`, the job makes one durable terminal evaluation, creates no routine delivery work, ignores quiet hours, and auto-cancels only registered, unreconfirmed attendees already at the effective maximum whose minimum interval after the final successful email had fully elapsed at `closesAt`.
 The response-period check uses the policy close instant, not the scheduler tick, so a delayed evaluation cannot cancel someone whose response period was incomplete when the campaign ended.

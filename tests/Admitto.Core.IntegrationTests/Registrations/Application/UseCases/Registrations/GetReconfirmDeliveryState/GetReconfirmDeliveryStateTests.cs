@@ -21,6 +21,27 @@ public sealed class GetReconfirmDeliveryStateTests : AspireIntegrationTestBase
         allowed.MinimumEmailInterval.ShouldBe(TimeSpan.FromHours(24));
         allowed.EffectiveMaxReconfirmationEmails.ShouldBe(2);
         allowed.DeliveryCutoffAt.ShouldBeGreaterThan(fixture.Now);
+        allowed.PolicyClosesAt.ShouldBe(fixture.Now.AddHours(2));
+        allowed.TimeZone.ShouldBe("UTC");
+        allowed.TicketTypes.ShouldBe(["General Admission"]);
+        allowed.WaitlistedTicketTypes.ShouldBeEmpty();
+    }
+
+    // Given confirmed tickets and two active waitlists plus a removed entry with stricter limits
+    // When reminder content facts are loaded from the live registration
+    // Then only active waitlists are named and only held tickets determine the reminder limit
+    [TestMethod]
+    public async ValueTask GetReconfirmDeliveryState_MixedWaitlists_ReturnsOnlyActiveWaitlistNames()
+    {
+        var fixture = GetReconfirmDeliveryStateFixture.WithWaitlists(DateTimeOffset.UtcNow);
+        await fixture.SetupAsync(Environment);
+
+        var state = await fixture.QueryAsync(Environment);
+
+        var allowed = state.ShouldBeOfType<ReconfirmDeliveryState.Allowed>();
+        allowed.TicketTypes.ShouldBe(["General Admission"]);
+        allowed.WaitlistedTicketTypes.ShouldBe(["Workshop B", "Workshop C"], ignoreOrder: true);
+        allowed.EffectiveMaxReconfirmationEmails.ShouldBe(2);
     }
 
     // Given a queued registration that has reconfirmed before delivery

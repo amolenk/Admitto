@@ -131,6 +131,14 @@ Domain tests cover the one-way check-in and cancellation/check-in reciprocal inv
 ### Reconfirmation-to-waitlist coverage
 
 `SendReconfirmationEmailsJobTests` covers reminder intervals, cycle-scoped successful-email limits, and the one-time policy-close evaluation, including full final-response-period protection and delayed-evaluation boundaries.
+It also verifies cancellation warnings, final-subject selection, event-local response deadlines, deadline omission near campaign close, and separate confirmed-ticket/waitlist wording in HTML and plain text.
+Deadline regression tests verify that partial-minute deadlines are rounded down for display, that cancellation cannot become eligible before the advertised deadline, and that full-precision campaign-close protection is checked before rounding.
+`GetReconfirmDeliveryStateTests` verifies authoritative ticket names and active waitlist names without letting waitlisted ticket limits affect the held-ticket maximum.
+`Admitto.Api.Tests/Registrations/ReconfirmationEmails/` exercises the real recurring Worker and SMTP delivery, checks the advertised deadline against the persisted successful-send timestamp, then reconfirms through the Partner API to verify that waiting-list entries stay queued and grant no tickets.
+The E2E AppHost overrides the Worker evaluation interval to one minute; production scheduling is unchanged.
+For local visual review, `bash scripts/test-reconfirmation-emails.sh` runs the architecture checks and selected reminder scenarios, then retains nine HTML/plain-text email captures and a review index under a fresh `artifacts/reconfirmation-emails/run-*` directory.
+Eight captures come from the tested composition pipeline with fake SMTP, and one is captured from the real Worker through MailDev; the Aspire-backed test stack is disposable and does not clear the developer's demo data or existing inbox.
+`EmailPreviewWriter` writes captures only when the script supplies `ADMITTO_EMAIL_PREVIEW_DIRECTORY`; ordinary test runs produce no preview files.
 `ReconfirmAutoExpiredIntegrationEventHandlerTests` covers cancellation eligibility, reconfirmed/checked-in protection, idempotency, and stale cycle/ticket/catalog guards.
 `Admitto.Api.Tests/Registrations/ReconfirmWaitlistHandoff/` starts at the evaluator's persisted expiry event and exercises the real Worker, outbox retry, Service Bus, transactional domain-event dispatch, cancellation/offer emails, and attendee coupon redemption through the Partner HTTP endpoint across two workshops.
 The E2E fixture deliberately omits the projected reconfirmation policy to prevent the recurring scheduler from racing this downstream test; scheduler selection remains covered separately by the job integration tests.

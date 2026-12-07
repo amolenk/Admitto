@@ -20,6 +20,7 @@ using Amolenk.Admitto.Core.Shared.Infrastructure.Persistence.Outbox;
 using Amolenk.Admitto.Core.Shared.Kernel.ValueObjects;
 using Amolenk.Admitto.Testing.Builders.Email.Application;
 using Amolenk.Admitto.Testing.Builders.Email.Domain;
+using Amolenk.Admitto.Testing.Infrastructure.TestContexts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -38,6 +39,242 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
     private static readonly TeamId TeamId = TeamId.New();
     private FakeSmtpBatchSender _lastSender = default!;
     private int _eventCompositionScopeCreations;
+
+    // Given a final reminder starting at thirty seconds past the minute and completing one second later
+    // When the reminder is sent and a later evaluation reaches cancellation eligibility
+    // Then the advertised deadline has already passed before cancellation can be requested
+    [TestMethod]
+    public async ValueTask Execute_FinalReminderWithPartialMinute_AdvertisesDeadlineBeforeCancellationEligibility()
+    {
+        var fixture = ReconfirmationReminderFixture.WithReminder(1);
+        await fixture.SetupAsync(Environment);
+        var clock = new FakeTimeProvider(fixture.Now);
+        var job = BuildJob(fixture.Facade, clock);
+        _lastSender.OnBeforeSendAsync = _ =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            return Task.CompletedTask;
+        };
+
+        await job.Execute(JobContext());
+
+        var message = _lastSender.SentMessages.ShouldHaveSingleItem();
+        message.TextBody.ShouldContain("1 June 2030, 13:00 (Europe/Amsterdam)");
+        message.HtmlBody.ShouldContain("1 June 2030, 13:00 (Europe/Amsterdam)");
+        var sentAt = (await LoadEmailLogsAsync()).Single(log => log.SentAt >= fixture.Now).SentAt!.Value;
+        var displayedDeadline = fixture.Now.AddHours(1).AddSeconds(-30);
+        displayedDeadline.ShouldBeLessThanOrEqualTo(sentAt.AddHours(1));
+
+        clock.SetUtcNow(sentAt.AddHours(1).AddTicks(-1));
+        await BuildJob(fixture.Facade, clock).Execute(JobContext());
+        (await LoadOutboxMessagesAsync()).ShouldBeEmpty();
+        clock.SetUtcNow(fixture.Now.AddHours(1).AddSeconds(15));
+        await BuildJob(fixture.Facade, clock).Execute(JobContext());
+
+        (await LoadOutboxMessagesAsync()).ShouldHaveSingleItem();
+        clock.GetUtcNow().ShouldBeGreaterThan(displayedDeadline);
+        clock.GetUtcNow().ShouldBeLessThan(displayedDeadline.AddMinutes(1));
+    }
+
+    // Given campaign close within the minute containing a final reminder's full-precision response deadline
+    // When the deadline is considered for display
+    // Then it is shown only if the full response period fits before close regardless of display rounding
+    [TestMethod]
+    [DataRow(-1, false)]
+    [DataRow(0, true)]
+    [DataRow(29, true)]
+    public async ValueTask Execute_FinalReminderAtCampaignBoundary_ChecksFullPrecisionBeforeRounding(int seconds, bool hasDeadline)
+    {
+        var fixture = ReconfirmationReminderFixture.WithReminder(1);
+        await fixture.SetupAsync(Environment);
+        await fixture.CloseCampaignAtAsync(Environment, fixture.Now.AddHours(1).AddSeconds(seconds));
+
+        await BuildJob(fixture.Facade, new FakeTimeProvider(fixture.Now)).Execute(JobContext());
+
+        var message = _lastSender.SentMessages.ShouldHaveSingleItem();
+        foreach (var body in new[] { message.TextBody, message.HtmlBody })
+            body.Contains("1 June 2030, 13:00 (Europe/Amsterdam)", StringComparison.Ordinal).ShouldBe(hasDeadline);
+    }
+
+    // Given held tickets with a reminder limit and unrelated failed or old-cycle attempts
+    // When a reminder is delivered
+    // Then every reminder warns of whole-registration cancellation and only the limit-reaching one is final
+    [TestMethod]
+    [DataRow(3, 0, false)]
+    [DataRow(3, 1, false)]
+    [DataRow(3, 2, true)]
+    [DataRow(1, 0, true)]
+    public async ValueTask Execute_LimitedTickets_WarnsAndMarksOnlyFinalReminder(int maximum, int sent, bool final)
+    {
+        var fixture = ReconfirmationReminderFixture.WithReminder(maximum, sent);
+        await fixture.SetupAsync(Environment);
+
+        await BuildJob(fixture.Facade, new FakeTimeProvider(fixture.Now)).Execute(JobContext());
+
+        var message = _lastSender.SentMessages.ShouldHaveSingleItem();
+        message.Subject.StartsWith("Final reminder:", StringComparison.Ordinal).ShouldBe(final);
+        foreach (var body in new[] { message.TextBody, message.HtmlBody })
+        {
+            body.ShouldContain("your entire registration may be cancelled, including all confirmed tickets");
+            body.Contains("This is your final reconfirmation reminder.", StringComparison.Ordinal).ShouldBe(final);
+            body.Contains("1 June 2030, 13:00 (Europe/Amsterdam)", StringComparison.Ordinal).ShouldBe(final);
+        }
+        (await LoadEmailLogsAsync()).Single(log => log.SentAt >= fixture.Now).Subject.ShouldBe(message.Subject);
+        await EmailPreviewWriter.WriteAsync($"limited-{maximum}-reminder-{sent + 1}",
+            "Integration test: real composition, fake SMTP", message);
+    }
+
+    // Given a final reminder whose full response period extends beyond campaign close
+    // When the reminder is delivered
+    // Then it remains final but does not invent a cancellation deadline
+    [TestMethod]
+    public async ValueTask Execute_FinalReminderNearCampaignClose_OmitsResponseDeadline()
+    {
+        var fixture = ReconfirmationReminderFixture.WithReminder(1, shortWindow: true);
+        await fixture.SetupAsync(Environment);
+
+        await BuildJob(fixture.Facade, new FakeTimeProvider(fixture.Now)).Execute(JobContext());
+
+        var message = _lastSender.SentMessages.ShouldHaveSingleItem();
+        message.Subject.ShouldStartWith("Final reminder:");
+        message.TextBody.ShouldNotContain("Please reconfirm by");
+        message.HtmlBody.ShouldNotContain("Please reconfirm by");
+        await EmailPreviewWriter.WriteAsync("final-without-deadline",
+            "Integration test: full response period extends beyond campaign close", message);
+    }
+
+    // Given only held tickets without a reminder limit
+    // When the attendee receives a reconfirmation email
+    // Then it contains neither a cancellation warning nor irrelevant waitlist language
+    [TestMethod]
+    public async ValueTask Execute_UnlimitedTickets_OmitsCancellationWarningAndWaitlistSection()
+    {
+        var fixture = ReconfirmationReminderFixture.WithReminder(null);
+        await fixture.SetupAsync(Environment);
+
+        await BuildJob(fixture.Facade, new FakeTimeProvider(fixture.Now)).Execute(JobContext());
+
+        var message = _lastSender.SentMessages.ShouldHaveSingleItem();
+        message.Subject.ShouldNotContain("Final reminder");
+        foreach (var body in new[] { message.TextBody, message.HtmlBody })
+        {
+            body.ShouldNotContain("may be cancelled");
+            body.ShouldNotContain("waiting lists");
+            body.ShouldContain("Conference");
+            body.ShouldContain("Workshop A");
+        }
+        await EmailPreviewWriter.WriteAsync("unlimited-no-cancellation-warning",
+            "Integration test: real composition, fake SMTP", message);
+    }
+
+    // Given an attendee holding tickets and waiting for two other workshops
+    // When any reconfirmation reminder is delivered
+    // Then confirmed tickets and waitlists are separate and offers must still be received and claimed
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(2)]
+    public async ValueTask Execute_MixedTicketsAndWaitlists_ExplainsThatReconfirmingDoesNotGuaranteeAPlace(int sent)
+    {
+        var fixture = ReconfirmationReminderFixture.WithReminder(3, sent, waitlisted: true);
+        await fixture.SetupAsync(Environment);
+
+        await BuildJob(fixture.Facade, new FakeTimeProvider(fixture.Now)).Execute(JobContext());
+
+        var message = _lastSender.SentMessages.ShouldHaveSingleItem();
+        foreach (var body in new[] { message.TextBody, message.HtmlBody })
+        {
+            body.ShouldContain("Reconfirming confirms your attendance for these confirmed tickets only:");
+            body.ShouldContain("Conference");
+            body.ShouldContain("Workshop A");
+            body.ShouldContain("You remain on the waiting lists for:");
+            body.ShouldContain("Workshop B");
+            body.ShouldContain("Workshop C");
+            body.ShouldContain("Reconfirming does not guarantee a place for any waitlisted ticket.");
+            body.ShouldContain("we'll email you an offer, which you'll need to claim.");
+        }
+        await EmailPreviewWriter.WriteAsync($"waitlists-reminder-{sent + 1}",
+            "Integration test: confirmed tickets plus two active waitlists, fake SMTP", message);
+    }
+
+    // Given confirmed and waitlisted ticket names containing HTML characters
+    // When the reconfirmation email is rendered
+    // Then HTML displays the literal names safely and plain text preserves the names
+    [TestMethod]
+    public async ValueTask Execute_TicketNamesContainHtml_EscapesHtmlButPreservesPlainText()
+    {
+        var fixture = ReconfirmationReminderFixture.WithReminder(1);
+        await fixture.SetupAsync(Environment);
+        fixture.RenameTickets("<b>Conference</b>", "<i>Workshop</i>");
+
+        await BuildJob(fixture.Facade, new FakeTimeProvider(fixture.Now)).Execute(JobContext());
+
+        var message = _lastSender.SentMessages.ShouldHaveSingleItem();
+        message.HtmlBody.ShouldContain("&lt;b&gt;Conference&lt;/b&gt;");
+        message.HtmlBody.ShouldContain("&lt;i&gt;Workshop&lt;/i&gt;");
+        message.HtmlBody.ShouldNotContain("<b>Conference</b>");
+        message.TextBody.ShouldContain("<b>Conference</b>");
+        message.TextBody.ShouldContain("<i>Workshop</i>");
+    }
+
+    // Given a failed final reminder whose held-ticket limit is raised before retry
+    // When SMTP delivery is retried
+    // Then content is recomposed from live policy facts and the logged subject matches the delivered email
+    [TestMethod]
+    public async ValueTask Execute_MaximumChangesDuringSmtpRetry_RecomposesReminderAndAuditsDeliveredSubject()
+    {
+        var fixture = ReconfirmationReminderFixture.WithReminder(1);
+        await fixture.SetupAsync(Environment);
+        var job = BuildJob(fixture.Facade, new FakeTimeProvider(fixture.Now));
+        var attempts = 0;
+        _lastSender.OnBeforeSendAsync = message =>
+        {
+            if (++attempts == 1)
+            {
+                message.Subject.ShouldStartWith("Final reminder:");
+                fixture.ChangeMaximum(3);
+                throw new InvalidOperationException("Transient SMTP failure");
+            }
+            return Task.CompletedTask;
+        };
+
+        await job.Execute(JobContext());
+
+        var delivered = _lastSender.SentMessages.ShouldHaveSingleItem();
+        delivered.Subject.ShouldNotContain("Final reminder");
+        delivered.TextBody.ShouldNotContain("Please reconfirm by");
+        delivered.TextBody.ShouldContain("your entire registration may be cancelled");
+        (await LoadEmailLogsAsync()).Single(log => log.SentAt >= fixture.Now).Subject.ShouldBe(delivered.Subject);
+    }
+
+    // Given a failed final reminder whose retry begins too close to campaign close
+    // When SMTP delivery is retried after a delay
+    // Then it omits the earlier response deadline instead of shortening the remaining response period
+    [TestMethod]
+    public async ValueTask Execute_SmtpRetryCrossesResponsePeriodBoundary_RecomputesDeadline()
+    {
+        var fixture = ReconfirmationReminderFixture.WithReminder(1);
+        await fixture.SetupAsync(Environment);
+        var clock = new FakeTimeProvider(fixture.Now);
+        var job = BuildJob(fixture.Facade, clock);
+        var attempts = 0;
+        _lastSender.OnBeforeSendAsync = message =>
+        {
+            if (++attempts == 1)
+            {
+                message.TextBody.ShouldContain("Please reconfirm by");
+                clock.Advance(TimeSpan.FromHours(47.5));
+                throw new InvalidOperationException("Transient SMTP failure");
+            }
+            return Task.CompletedTask;
+        };
+
+        await job.Execute(JobContext());
+
+        var delivered = _lastSender.SentMessages.ShouldHaveSingleItem();
+        delivered.Subject.ShouldStartWith("Final reminder:");
+        delivered.TextBody.ShouldNotContain("Please reconfirm by");
+        delivered.HtmlBody.ShouldNotContain("Please reconfirm by");
+    }
 
     // Given an active policy and an attendee who registered too recently
     // When the stable hourly evaluator runs
@@ -150,7 +387,7 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
         facade.GetReconfirmDeliveryStateAsync(
                 Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<ReconfirmDeliveryQuery>(), Arg.Any<CancellationToken>())
             .Returns(new ReconfirmDeliveryState.Allowed(
-                now.AddDays(-2), TimeSpan.FromHours(1), null, now.AddHours(1)));
+                now.AddDays(-2), TimeSpan.FromHours(1), null, now.AddHours(1), now.AddHours(1), "UTC", [], []));
 
         await BuildJob(facade, new FakeTimeProvider(now)).Execute(JobContext());
 
@@ -511,7 +748,7 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
         facade.GetReconfirmDeliveryStateAsync(
                 Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<ReconfirmDeliveryQuery>(), Arg.Any<CancellationToken>())
             .Returns(new ReconfirmDeliveryState.Allowed(
-                now.AddDays(-2), TimeSpan.FromHours(1), null, now.AddHours(1)));
+                now.AddDays(-2), TimeSpan.FromHours(1), null, now.AddHours(1), now.AddHours(1), "UTC", [], []));
 
         await BuildJob(facade, new FakeTimeProvider(now)).Execute(JobContext());
 
@@ -572,7 +809,7 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
                 return query.Now >= close
                     ? new ReconfirmDeliveryState.Suppressed(ReconfirmDeliverySuppression.OutsideWindow)
                     : new ReconfirmDeliveryState.Allowed(
-                        start.AddDays(-2), TimeSpan.FromHours(1), null, close);
+                        start.AddDays(-2), TimeSpan.FromHours(1), null, close, close, "UTC", [], []);
             });
 
         var job = BuildJob(facade, fakeTime);
@@ -633,7 +870,7 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
                 Arg.Any<ReconfirmDeliveryQuery>(),
                 Arg.Any<CancellationToken>())
             .Returns(new ReconfirmDeliveryState.Allowed(
-                firstCandidate.CreatedAt, TimeSpan.FromHours(1), null, start.AddHours(1)));
+                firstCandidate.CreatedAt, TimeSpan.FromHours(1), null, start.AddHours(1), start.AddHours(1), "UTC", [], []));
 
         var fakeTime = new FakeTimeProvider(start);
         var job = BuildJob(facade, fakeTime);
@@ -737,7 +974,7 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
         facade.GetReconfirmDeliveryStateAsync(
                 Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<ReconfirmDeliveryQuery>(), Arg.Any<CancellationToken>())
             .Returns(_ => ++admissionCalls == 1
-                ? new ReconfirmDeliveryState.Allowed(candidate.CreatedAt, TimeSpan.FromHours(1), null, now.AddHours(1))
+                ? new ReconfirmDeliveryState.Allowed(candidate.CreatedAt, TimeSpan.FromHours(1), null, now.AddHours(1), now.AddHours(1), "UTC", [], [])
                 : new ReconfirmDeliveryState.Suppressed(ReconfirmDeliverySuppression.RegistrationReconfirmed));
 
         await BuildJob(facade, new FakeTimeProvider(now)).Execute(JobContext());
@@ -766,7 +1003,7 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
         facade.GetReconfirmDeliveryStateAsync(
                 Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<ReconfirmDeliveryQuery>(), Arg.Any<CancellationToken>())
             .Returns(_ => ++admissionCalls == 1
-                ? new ReconfirmDeliveryState.Allowed(candidate.CreatedAt, TimeSpan.FromHours(1), null, now.AddHours(1))
+                ? new ReconfirmDeliveryState.Allowed(candidate.CreatedAt, TimeSpan.FromHours(1), null, now.AddHours(1), now.AddHours(1), "UTC", [], [])
                 : new ReconfirmDeliveryState.Suppressed(
                     Enum.Parse<ReconfirmDeliverySuppression>(reason)));
 
@@ -794,7 +1031,7 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
         var facade = FacadeReturning(eventId, candidates);
         facade.GetReconfirmDeliveryStateAsync(
                 Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<ReconfirmDeliveryQuery>(), Arg.Any<CancellationToken>())
-            .Returns(new ReconfirmDeliveryState.Allowed(now.AddDays(-2), TimeSpan.FromHours(1), null, now.AddHours(1)));
+            .Returns(new ReconfirmDeliveryState.Allowed(now.AddDays(-2), TimeSpan.FromHours(1), null, now.AddHours(1), now.AddHours(1), "UTC", [], []));
 
         var logger = new RecordingLogger<SendReconfirmationEmailsJob>();
         var job = BuildJob(facade, new FakeTimeProvider(now), logger: logger);
@@ -824,7 +1061,7 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
         var facade = FacadeReturning(eventId, [candidate]);
         facade.GetReconfirmDeliveryStateAsync(
                 Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<ReconfirmDeliveryQuery>(), Arg.Any<CancellationToken>())
-            .Returns(new ReconfirmDeliveryState.Allowed(candidate.CreatedAt, TimeSpan.FromHours(1), 1, firstNow.AddHours(1)));
+            .Returns(new ReconfirmDeliveryState.Allowed(candidate.CreatedAt, TimeSpan.FromHours(1), 1, firstNow.AddHours(1), firstNow.AddDays(1), "UTC", [], []));
 
         var firstJob = BuildJob(facade, new FakeTimeProvider(firstNow));
         _lastSender.FailOn("alice@example.com");
@@ -868,7 +1105,7 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
         var facade = FacadeReturning(eventId, [candidate]);
         facade.GetReconfirmDeliveryStateAsync(
                 Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<ReconfirmDeliveryQuery>(), Arg.Any<CancellationToken>())
-            .Returns(new ReconfirmDeliveryState.Allowed(candidate.CreatedAt, TimeSpan.FromHours(1), null, now.AddHours(1)));
+            .Returns(new ReconfirmDeliveryState.Allowed(candidate.CreatedAt, TimeSpan.FromHours(1), null, now.AddHours(1), now.AddHours(1), "UTC", [], []));
 
         var logger = new RecordingLogger<SendReconfirmationEmailsJob>();
         await BuildJob(facade, new FakeTimeProvider(now), logger: logger).Execute(JobContext());
@@ -900,7 +1137,7 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
         var facade = FacadeReturning(eventId, [candidate]);
         facade.GetReconfirmDeliveryStateAsync(
                 Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<ReconfirmDeliveryQuery>(), Arg.Any<CancellationToken>())
-            .Returns(new ReconfirmDeliveryState.Allowed(candidate.CreatedAt, TimeSpan.FromHours(1), null, now.AddHours(1)));
+            .Returns(new ReconfirmDeliveryState.Allowed(candidate.CreatedAt, TimeSpan.FromHours(1), null, now.AddHours(1), now.AddHours(1), "UTC", [], []));
         using var cancellation = new CancellationTokenSource();
         var job = BuildJob(facade, new FakeTimeProvider(now));
         _lastSender.OnBeforeSendAsync = _ =>
@@ -1124,7 +1361,8 @@ public sealed class SendReconfirmationEmailsJobTests : AspireIntegrationTestBase
                     candidate.CreatedAt,
                     TimeSpan.FromHours(1),
                     candidate.EffectiveMaxReconfirmationEmails,
-                    DateTimeOffset.MaxValue);
+                     DateTimeOffset.MaxValue,
+                     DateTimeOffset.MaxValue, "UTC", [], []);
             });
         return facade;
     }

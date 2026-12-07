@@ -347,8 +347,7 @@ internal sealed class SendReconfirmationEmailsJob(
 
         var registrationId = RegistrationId.From(candidate.RegistrationId);
         var registrationCycleId = RegistrationCycleId.From(candidate.RegistrationCycleId);
-        var intent = new ReconfirmationIntent(candidate.FirstName, registrationId);
-        var rendered = compositionScope.Render(intent);
+        var rendered = RenderReminder(compositionScope, candidate, admission, now);
         var session = await smtp.GetOrOpenAsync(ct);
         var message = new EmailMessage(
             candidate.Email,
@@ -378,7 +377,6 @@ internal sealed class SendReconfirmationEmailsJob(
         {
             var deliveryAttempt = await SendWithInlineRetriesAsync(
                 session,
-                message,
                 options,
                 admissionToken => GetCurrentAdmissionAsync(
                     teamId,
@@ -389,6 +387,16 @@ internal sealed class SendReconfirmationEmailsJob(
                     deliveryStart,
                     timeProvider,
                     admissionToken),
+                currentAdmission =>
+                {
+                    rendered = RenderReminder(compositionScope, candidate, currentAdmission, timeProvider.GetUtcNow());
+                    return message with
+                    {
+                        Subject = rendered.Subject,
+                        TextBody = rendered.TextBody,
+                        HtmlBody = rendered.HtmlBody
+                    };
+                },
                 ct);
             if (!deliveryAttempt.Delivered)
             {
@@ -424,6 +432,31 @@ internal sealed class SendReconfirmationEmailsJob(
         return log.Status == EmailLogStatus.Sent
             ? DeliveryResult.Sent
             : DeliveryResult.Failed;
+    }
+
+    private static RenderedEmail RenderReminder(
+        ReconfirmationEmailCompositionScope scope,
+        RegistrationListItemDto candidate,
+        AdmissionResult admission,
+        DateTimeOffset now)
+    {
+        var state = admission.Allowed!;
+        var isFinal = state.EffectiveMaxReconfirmationEmails is { } maximum
+            && admission.SuccessfulEmailCount + 1 == maximum;
+        var responseDeadline = now + state.MinimumEmailInterval;
+        // Check campaign protection at full precision, then round down only for
+        // display so the advertised deadline cannot outlast cancellation eligibility.
+        var hasResponseDeadline = isFinal && responseDeadline <= state.PolicyClosesAt;
+        var displayedDeadline = responseDeadline.AddTicks(-(responseDeadline.Ticks % TimeSpan.TicksPerMinute));
+        return scope.Render(new ReconfirmationIntent(
+            candidate.FirstName,
+            RegistrationId.From(candidate.RegistrationId),
+            state.TicketTypes,
+            state.WaitlistedTicketTypes,
+            state.EffectiveMaxReconfirmationEmails.HasValue,
+            isFinal,
+            hasResponseDeadline ? displayedDeadline : null,
+            state.TimeZone));
     }
 
     private static async Task<AdmissionResult> GetCurrentAdmissionAsync(
@@ -493,15 +526,15 @@ internal sealed class SendReconfirmationEmailsJob(
 
         return allowed.EffectiveMaxReconfirmationEmails is null
             || logs.Count < allowed.EffectiveMaxReconfirmationEmails.Value
-            ? new AdmissionResult(allowed, null)
+            ? new AdmissionResult(allowed, null, logs.Count)
             : new AdmissionResult(null, "MaximumReconfirmationEmailsReached");
     }
 
     private static async Task<DeliveryAttemptResult> SendWithInlineRetriesAsync(
         ISmtpBatchSession session,
-        EmailMessage message,
         IOptionsMonitor<EmailDeliveryOptions> options,
         Func<CancellationToken, Task<AdmissionResult>> admissionCheck,
+        Func<AdmissionResult, EmailMessage> composeMessage,
         CancellationToken ct)
     {
         Exception? lastException = null;
@@ -516,7 +549,7 @@ internal sealed class SendReconfirmationEmailsJob(
                 if (admission.Allowed is null)
                     return new DeliveryAttemptResult(false, admission.SuppressionReason);
 
-                await session.SendAsync(message, ct);
+                await session.SendAsync(composeMessage(admission), ct);
                 return new DeliveryAttemptResult(true, null);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -676,7 +709,8 @@ internal sealed class SendReconfirmationEmailsJob(
 
     private sealed record AdmissionResult(
         ReconfirmDeliveryState.Allowed? Allowed,
-        string? SuppressionReason);
+        string? SuppressionReason,
+        int SuccessfulEmailCount = 0);
 
     private sealed record DeliveryAttemptResult(
         bool Delivered,
