@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Please reconfirm your attendance at {{ event_name }}</title>
+    <title>{{ if is_final_reminder }}Final reminder: reconfirm your attendance at {{ event_name }}{{ else }}Please reconfirm your attendance at {{ event_name }}{{ end }}</title>
 </head>
 
 <body style="margin: 0; padding: 0; background-color: #f9f9f9; font-family: {{ font_family }};">
@@ -11,12 +11,43 @@
 <div style="width: 560px; line-height: 1.5; background-color: #ffffff; margin: 20px auto; padding: 20px; border-radius: 6px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
 
     <h1 style="font-size: 24px; font-weight: bold; color: {{ accent_color }}; margin-top: 0; padding-bottom: 10px;">
-        Please reconfirm your attendance at {{ event_name }}
+        {{ if is_final_reminder }}Final reminder: reconfirm your attendance at {{ event_name }}{{ else }}Please reconfirm your attendance at {{ event_name }}{{ end }}
     </h1>
 
     <p style="margin-top: 0;">Hi {{ first_name }},</p>
 
     <p>{{ event_name }} is coming up soon! To help us plan ahead, please take a moment to confirm you'll be there.</p>
+
+    {{ if has_cancellation_risk }}
+    <div style="padding: 16px; background-color: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; color: #78350f;">
+        {{ if is_final_reminder }}
+        <p style="margin-top: 0;"><strong>This is your final reconfirmation reminder.</strong></p>
+        {{ if response_deadline }}<p>Please reconfirm by <strong>{{ response_deadline }}</strong>.</p>{{ end }}
+        <p style="margin-bottom: 0;">If you don't reconfirm, your entire registration may be cancelled, including all confirmed tickets.</p>
+        {{ else }}
+        <p style="margin: 0;">Please reconfirm to keep your tickets. If you don't, your entire registration may be cancelled, including all confirmed tickets.</p>
+        {{ end }}
+    </div>
+    {{ end }}
+
+    {{ if ticket_types && ticket_types.size > 0 }}
+    <p>Reconfirming confirms your attendance for these confirmed tickets only:</p>
+    <ul>
+        {{ for ticket_type in ticket_types }}
+        <li>{{ ticket_type | html.escape }}</li>
+        {{ end }}
+    </ul>
+    {{ end }}
+
+    {{ if waitlisted_ticket_types && waitlisted_ticket_types.size > 0 }}
+    <p>You remain on the waiting lists for:</p>
+    <ul>
+        {{ for ticket_type in waitlisted_ticket_types }}
+        <li>{{ ticket_type | html.escape }}</li>
+        {{ end }}
+    </ul>
+    <p><strong>Reconfirming does not guarantee a place for any waitlisted ticket.</strong> If a place becomes available for you, we'll email you an offer, which you'll need to claim.</p>
+    {{ end }}
 
     <div style="margin: 30px 0; text-align: center;">
         <p>

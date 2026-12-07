@@ -15,10 +15,9 @@ public enum ReconfirmDeliverySuppression
 }
 
 /// <summary>
-/// Live Registrations-owned result used by Email immediately before a queued
-/// reconfirmation is delivered. The result shape makes an allowed response
-/// carry every value required by Email; suppressed responses carry no partial
-/// eligibility data.
+/// Live Registrations-owned result used by Email immediately before a
+/// reconfirmation is delivered. Allowed responses carry eligibility and
+/// attendee-specific content facts; suppressed responses carry no partial data.
 /// </summary>
 public abstract record ReconfirmDeliveryState
 {
@@ -26,7 +25,11 @@ public abstract record ReconfirmDeliveryState
         DateTimeOffset RegistrationCreatedAt,
         TimeSpan MinimumEmailInterval,
         int? EffectiveMaxReconfirmationEmails,
-        DateTimeOffset DeliveryCutoffAt) : ReconfirmDeliveryState;
+        DateTimeOffset DeliveryCutoffAt,
+        DateTimeOffset PolicyClosesAt,
+        string TimeZone,
+        IReadOnlyList<string> TicketTypes,
+        IReadOnlyList<string> WaitlistedTicketTypes) : ReconfirmDeliveryState;
 
     public sealed record Suppressed(ReconfirmDeliverySuppression Reason) : ReconfirmDeliveryState;
 }

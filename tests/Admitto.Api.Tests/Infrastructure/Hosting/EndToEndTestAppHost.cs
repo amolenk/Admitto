@@ -1,6 +1,7 @@
 using Amolenk.Admitto.Api.Tests.Infrastructure.Api;
 using Amolenk.Admitto.Testing.Infrastructure.Hosting;
 using Aspire.Hosting;
+using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -24,6 +25,11 @@ public sealed class EndToEndTestAppHost() : DistributedApplicationFactory(typeof
         applicationBuilder
             .ReplaceVolumeMounts()
             .ResetContainerLifetimes();
+
+        // Exercise the real recurring reconfirmation worker without hour-long E2E waits.
+        var worker = applicationBuilder.Resources.OfType<ProjectResource>().Single(r => r.Name == "worker");
+        applicationBuilder.CreateResourceBuilder(worker)
+            .WithEnvironment("Email__Reconfirmation__Interval", "00:01:00");
 
         applicationBuilder.Services.AddHttpClient("AdmittoApi")
             .ConfigureHttpClient(client => { client.BaseAddress = Application.GetEndpoint("api"); })

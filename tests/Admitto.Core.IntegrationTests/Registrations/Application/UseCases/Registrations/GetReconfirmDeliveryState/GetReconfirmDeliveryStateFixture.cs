@@ -17,6 +17,7 @@ internal sealed class GetReconfirmDeliveryStateFixture
     public RegistrationCycleId RegistrationCycleId { get; private set; }
     public TicketTypeId TicketTypeId { get; private init; }
     public DateTimeOffset Now { get; private init; }
+    private bool _withWaitlists;
 
     private GetReconfirmDeliveryStateFixture() { }
 
@@ -27,6 +28,13 @@ internal sealed class GetReconfirmDeliveryStateFixture
         TicketTypeId = TicketTypeId.New(),
         Now = now,
     };
+
+    public static GetReconfirmDeliveryStateFixture WithWaitlists(DateTimeOffset now)
+    {
+        var fixture = Active(now);
+        fixture._withWaitlists = true;
+        return fixture;
+    }
 
     public async ValueTask SetupAsync(IntegrationTestEnvironment environment)
     {
@@ -67,6 +75,20 @@ internal sealed class GetReconfirmDeliveryStateFixture
             db.TicketedEvents.Add(ticketedEvent);
             db.TicketCatalogs.Add(catalog);
             db.Registrations.Add(registration);
+            if (_withWaitlists)
+            {
+                foreach (var name in new[] { "Workshop B", "Workshop C", "Removed workshop" })
+                {
+                    var id = TicketTypeId.New();
+                    catalog.AddTicketType(id, TicketTypeName.From(name), [], 1, waitlistEnabled: true,
+                        maxReconfirmationEmails: ReconfirmationEmailLimit.From(1));
+                    var waitlist = Waitlist.Create(EventId, id, TeamId);
+                    waitlist.AddEntry(registration.Email, Now.AddDays(-1), catalog, registration.Id);
+                    if (name == "Removed workshop")
+                        waitlist.RemoveEntry(registration.Email, catalog);
+                    db.Waitlists.Add(waitlist);
+                }
+            }
         });
     }
 

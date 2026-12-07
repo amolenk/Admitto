@@ -64,12 +64,6 @@ internal sealed class GetReconfirmDeliveryStateHandler(IRegistrationsWriteStore 
                 c => c.Id == query.EventId && c.TeamId == query.TeamId,
                 cancellationToken);
         var effectiveMaximum = GetEffectiveMaximum(catalog, registration.Tickets.Select(t => t.Id.Value));
-        var state = new ReconfirmDeliveryState.Allowed(
-            registration.CreatedAt,
-            policy.MinEmailInterval,
-            effectiveMaximum,
-            GetDeliveryCutoffAt(policy, now, timeZone));
-
         if (registration.Status != RegistrationStatus.Registered)
             return Suppressed(ReconfirmDeliverySuppression.RegistrationCancelled);
 
@@ -87,7 +81,25 @@ internal sealed class GetReconfirmDeliveryStateHandler(IRegistrationsWriteStore 
             return Suppressed(ReconfirmDeliverySuppression.TicketSelectionChanged);
         }
 
-        return state;
+        var waitlistedIds = await writeStore.Waitlists
+            .AsNoTracking()
+            .Where(w => w.EventId == query.EventId && w.TeamId == query.TeamId
+                && w.Entries.Any(e => e.RegistrationId == registration.Id
+                    && e.Status == WaitlistEntryStatus.Active))
+            .Select(w => w.Id)
+            .ToListAsync(cancellationToken);
+        var names = catalog?.TicketTypes.ToDictionary(t => t.Id, t => t.Name.Value)
+            ?? new Dictionary<TicketTypeId, string>();
+
+        return new ReconfirmDeliveryState.Allowed(
+            registration.CreatedAt,
+            policy.MinEmailInterval,
+            effectiveMaximum,
+            GetDeliveryCutoffAt(policy, now, timeZone),
+            policy.ClosesAt,
+            timeZone.Id,
+            registration.Tickets.Select(t => names.GetValueOrDefault(t.Id, t.Name.Value)).ToList(),
+            waitlistedIds.Where(names.ContainsKey).Select(id => names[id]).ToList());
     }
 
     private static ReconfirmDeliveryState Suppressed(ReconfirmDeliverySuppression reason) =>

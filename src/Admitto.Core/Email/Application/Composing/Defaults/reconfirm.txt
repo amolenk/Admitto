@@ -1,8 +1,34 @@
-Please reconfirm your attendance at {{ event_name }}
+{{ if is_final_reminder }}Final reminder: reconfirm your attendance at {{ event_name }}{{ else }}Please reconfirm your attendance at {{ event_name }}{{ end }}
 
 Hi {{ first_name }},
 
 The {{ event_name }} event is coming up soon! To help us plan ahead, please take a moment to confirm you'll be there.
+
+{{ if has_cancellation_risk }}
+{{ if is_final_reminder }}
+This is your final reconfirmation reminder.
+{{ if response_deadline }}Please reconfirm by {{ response_deadline }}.{{ end }}
+If you don't reconfirm, your entire registration may be cancelled, including all confirmed tickets.
+{{ else }}
+Please reconfirm to keep your tickets. If you don't, your entire registration may be cancelled, including all confirmed tickets.
+{{ end }}
+{{ end }}
+
+{{ if ticket_types && ticket_types.size > 0 }}
+Reconfirming confirms your attendance for these confirmed tickets only:
+{{ for ticket_type in ticket_types }}
+- {{ ticket_type }}
+{{ end }}
+{{ end }}
+
+{{ if waitlisted_ticket_types && waitlisted_ticket_types.size > 0 }}
+You remain on the waiting lists for:
+{{ for ticket_type in waitlisted_ticket_types }}
+- {{ ticket_type }}
+{{ end }}
+Reconfirming does not guarantee a place for any waitlisted ticket.
+If a place becomes available for you, we'll email you an offer, which you'll need to claim.
+{{ end }}
 
 Confirm your attendance:
 {{ reconfirm_link }}
